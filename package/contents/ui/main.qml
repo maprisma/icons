@@ -95,7 +95,7 @@ PlasmoidItem {
                               const title = String(plain(p.Title) || "");
                               if (title.startsWith("Maprisma")) {
                                   const tip = plain(p.ToolTip);
-                                  const text = Array.isArray(tip) && tip.length >= 4
+                                  const text = tip && typeof tip === "object" && tip.length >= 4  // a Qt list, no JS array
                                       ? [plain(tip[2]), plain(tip[3])].filter(t => t).join(" · ") : "";
                                   found.push({
                                       key: String(plain(p.Id) || title), title: title,
@@ -260,7 +260,7 @@ PlasmoidItem {
     function addItems(children) {
         for (const child of children) {
             const node = plain(child);
-            if (!Array.isArray(node)) continue;
+            if (!node || typeof node !== "object" || node.length === undefined) continue;  // Qt lists are no JS arrays
             const id = plain(node[0]);
             const props = node[1] || {};
             const kids = node[2] || [];
