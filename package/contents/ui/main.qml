@@ -181,38 +181,78 @@ PlasmoidItem {
              [new DBus.int32(0), new DBus.int32(0)], "(ii)");
     }
 
-    PlasmaExtras.Menu {
-        id: menu
-        property string service: ""
-        property string path: ""
-    }
+    // The app's own menu (com.canonical.dbusmenu) in a popup like the
+    // calendar's: entries, a submenu shown as a titled section, separators.
+    // (PlasmaExtras.Menu does not open from this panel.)
+    ListModel { id: menuModel }
+    property string menuService: ""
+    property string menuPath: ""
 
-    Component {
-        id: menuItemComponent
-        PlasmaExtras.MenuItem {
-            property int itemId: -1
-            onClicked: root.call(menu.service, menu.path, "com.canonical.dbusmenu", "Event",
-                                 [new DBus.int32(itemId), new DBus.string("clicked"),
-                                  new DBus.variant(0), new DBus.uint32(0)], "(isvu)")
+    PlasmaCore.Dialog {
+        id: menuPopup
+        visible: false
+        location: PlasmaCore.Types.TopEdge
+        type: PlasmaCore.Dialog.PopupMenu
+        hideOnWindowDeactivate: true
+        mainItem: ColumnLayout {
+            spacing: 0
+            width: Math.max(Kirigami.Units.gridUnit * 14, implicitWidth)
+            Repeater {
+                model: menuModel
+                delegate: Loader {
+                    required property var model
+                    Layout.fillWidth: true
+                    sourceComponent: model.kind === "separator" ? separatorRow : model.kind === "section" ? sectionRow : itemRow
+                    Component {
+                        id: separatorRow
+                        Kirigami.Separator { implicitHeight: Kirigami.Units.smallSpacing * 2 }
+                    }
+                    Component {
+                        id: sectionRow
+                        PlasmaExtras.Heading {
+                            level: 5
+                            text: model.label
+                            leftPadding: Kirigami.Units.smallSpacing * 2
+                            topPadding: Kirigami.Units.smallSpacing
+                            opacity: 0.7
+                        }
+                    }
+                    Component {
+                        id: itemRow
+                        PlasmaComponents.ItemDelegate {
+                            text: model.label + (model.checked ? "  ✓" : "")
+                            enabled: model.enabled
+                            onClicked: {
+                                menuPopup.visible = false;
+                                root.call(root.menuService, root.menuPath, "com.canonical.dbusmenu", "Event",
+                                          [new DBus.int32(model.itemId), new DBus.string("clicked"),
+                                           new DBus.variant(0), new DBus.uint32(0)], "(isvu)");
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    // The app's own menu: its items, a submenu shown as a titled section.
     function showMenu(entry, visualParent) {
         if (entry.kind !== "sni") return;
-        menu.service = entry.service;
-        call(entry.service, entry.path, "org.freedesktop.DBus.Properties", "Get",
+        if (menuPopup.visible && menuService === entry.service) { menuPopup.visible = false; return; }
+        const service = entry.service;
+        call(service, entry.path, "org.freedesktop.DBus.Properties", "Get",
              [new DBus.string("org.kde.StatusNotifierItem"), new DBus.string("Menu")], "(ss)", v => {
-                 const menuPath = String(plain(v[0]) || "/MenuBar");
-                 menu.path = menuPath;
-                 call(entry.service, menuPath, "com.canonical.dbusmenu", "AboutToShow", [new DBus.int32(0)], "(i)", () => {});
-                 call(entry.service, menuPath, "com.canonical.dbusmenu", "GetLayout",
+                 const path = String(plain(v[0]) || "/MenuBar");
+                 call(service, path, "com.canonical.dbusmenu", "AboutToShow", [new DBus.int32(0)], "(i)", () => {});
+                 call(service, path, "com.canonical.dbusmenu", "GetLayout",
                       [new DBus.int32(0), new DBus.int32(-1), []], "(iias)", values => {
-                          menu.clearMenuItems();
+                          menuModel.clear();
                           const layout = values[1];
                           addItems(layout && layout[2] ? layout[2] : []);
-                          menu.visualParent = visualParent;
-                          menu.openRelative();
+                          if (menuModel.count === 0) return;
+                          root.menuService = service;
+                          root.menuPath = path;
+                          menuPopup.visualParent = visualParent;
+                          menuPopup.visible = true;
                       });
              });
     }
@@ -227,15 +267,14 @@ PlasmoidItem {
             if (plain(props.visible) === false) continue;
             const type = plain(props.type);
             const label = String(plain(props.label) || "").replace(/_(?!_)/g, "").replace(/__/g, "_");
-            if (type === "separator") { menu.addMenuItem(menuItemComponent.createObject(menu, { separator: true })); continue; }
-            if (kids.length > 0) { menu.addSection(label); addItems(kids); continue; }
-            const toggle = plain(props["toggle-type"]);
-            menu.addMenuItem(menuItemComponent.createObject(menu, {
-                itemId: id, text: label,
-                enabled: plain(props.enabled) !== false,
-                checkable: toggle === "radio" || toggle === "checkmark",
-                checked: plain(props["toggle-state"]) === 1
-            }));
+            if (type === "separator") { menuModel.append({ kind: "separator", label: "", itemId: id, enabled: false, checked: false }); continue; }
+            if (kids.length > 0) {
+                menuModel.append({ kind: "section", label: label, itemId: id, enabled: false, checked: false });
+                addItems(kids);
+                continue;
+            }
+            menuModel.append({ kind: "item", label: label, itemId: Number(id), enabled: plain(props.enabled) !== false,
+                               checked: plain(props["toggle-state"]) === 1 });
         }
     }
 
