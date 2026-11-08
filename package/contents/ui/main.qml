@@ -236,6 +236,18 @@ PlasmoidItem {
         }
     }
 
+    // Opens the popup once its new entries have a size (the layout measures
+    // them a frame later; an empty popup is not shown at all).
+    Timer {
+        id: openMenu
+        property int tries: 0
+        interval: 16
+        onTriggered: {
+            if (menuPopup.mainItem.implicitHeight > 0 || ++tries > 20) menuPopup.visible = true;
+            else start();
+        }
+    }
+
     function showMenu(entry, visualParent) {
         if (entry.kind !== "sni") return;
         if (menuPopup.visible && menuService === entry.service) { menuPopup.visible = false; return; }
@@ -253,7 +265,8 @@ PlasmoidItem {
                           root.menuService = service;
                           root.menuPath = path;
                           menuPopup.visualParent = visualParent;
-                          menuPopup.visible = true;
+                          openMenu.tries = 0;
+                          openMenu.start();
                       });
              });
     }
