@@ -1,16 +1,16 @@
 /*
  * Maprisma Icons: the Maprisma apps' tray icons (StatusNotifierItems whose
- * title starts with "Maprisma") plus Maprisma Launcher, in one row on the
- * panel. Plasma's system tray sorts its icons itself; here the user decides:
- * click and hold an icon, then drag it to another place (saved).
+ * title starts with "Maprisma"), Maprisma Launcher and the clock, across the
+ * whole panel between the desktop pager and the system tray, in three zones:
+ * left, centre (centred on the screen) and right. Plasma's system tray sorts
+ * its icons itself; here the user decides: click and hold an icon (or the
+ * clock), drag it to another place in any zone, let go.
  *
  * Clicks do what the tray icon does: left = Activate, middle =
  * SecondaryActivate, right = the app's own menu (com.canonical.dbusmenu).
- *
- * The widget also fills the empty panel space next to it: a left double-click
- * there switches the panel between a solid background in a colour from the
- * wallpaper and a transparent one (maprisma-panel-color). A second instance
- * with "iconsShown" off is only such an area (e.g. right of the clock).
+ * The clock opens a month calendar. A left double-click on the empty panel
+ * switches its background between solid (a colour from the wallpaper) and
+ * transparent (maprisma-panel-color).
  */
 import QtQuick
 import QtQuick.Window
@@ -18,8 +18,10 @@ import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.extras as PlasmaExtras
+import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.workspace.dbus as DBus
+import org.kde.plasma.workspace.calendar as PlasmaCalendar
 import org.kde.plasma.plasma5support as P5Support
 
 PlasmoidItem {
@@ -28,23 +30,29 @@ PlasmoidItem {
     preferredRepresentation: fullRepresentation
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
 
-    // Maprisma Launcher has no tray icon of its own: shown/hidden by its command.
+    readonly property var zoneNames: ["left", "center", "right"]
+
+    // Entries that are not tray icons: Maprisma Launcher (shown/hidden by its
+    // command) and the clock.
     readonly property var fixedEntries: [{
-        key: "maprisma-launcher",
-        title: "Maprisma Launcher",
-        icon: "com.maprisma.Launcher",
-        tooltip: "Show or hide Maprisma Launcher",
-        kind: "cmd",
-        command: "\"$HOME/.local/bin/maprisma-launcher\" --toggle",
-        service: "",
-        path: "",
-        attention: false
+        key: "maprisma-launcher", title: "Maprisma Launcher", icon: "com.maprisma.Launcher",
+        tooltip: "Show or hide Maprisma Launcher", kind: "cmd",
+        command: "\"$HOME/.local/bin/maprisma-launcher\" --toggle", service: "", path: "", attention: false
+    }, {
+        key: "clock", title: "Clock", icon: "", tooltip: "", kind: "clock",
+        command: "", service: "", path: "", attention: false
     }]
 
+    // The drag: the entry's key, and where it would land.
     property bool dragging: false
-    property int dragIndex: -1
+    property string dragKey: ""
+    property string targetZone: ""
+    property int targetIndex: -1
 
-    ListModel { id: icons }
+    ListModel { id: leftModel }
+    ListModel { id: centerModel }
+    ListModel { id: rightModel }
+    function model(zone) { return zone === "left" ? leftModel : zone === "center" ? centerModel : rightModel; }
 
     P5Support.DataSource {
         id: shell
@@ -90,14 +98,9 @@ PlasmoidItem {
                                   const text = Array.isArray(tip) && tip.length >= 4
                                       ? [plain(tip[2]), plain(tip[3])].filter(t => t).join(" · ") : "";
                                   found.push({
-                                      key: String(plain(p.Id) || title),
-                                      title: title,
+                                      key: String(plain(p.Id) || title), title: title,
                                       icon: String(plain(p.IconName) || "application-x-executable"),
-                                      tooltip: text,
-                                      kind: "sni",
-                                      command: "",
-                                      service: service,
-                                      path: path,
+                                      tooltip: text, kind: "sni", command: "", service: service, path: path,
                                       attention: plain(p.Status) === "NeedsAttention"
                                   });
                               }
@@ -107,99 +110,73 @@ PlasmoidItem {
              });
     }
 
-    // Puts the entries in the user's order (new ones at the end, by name) and
-    // changes the model only where it differs, so a drag is not disturbed.
+    // The zones as saved; the first time, the earlier single order is the left zone.
+    function zones() {
+        const c = Plasmoid.configuration;
+        const left = Array.from(c.zoneLeft || []), center = Array.from(c.zoneCenter || []), right = Array.from(c.zoneRight || []);
+        if (left.length === 0 && right.length === 0 && (c.order || []).length > 0 && center.length <= 1)
+            return { left: Array.from(c.order), center: center.length ? center : ["clock"], right: [] };
+        return { left: left, center: center, right: right };
+    }
+
+    // Each entry into its zone and place (new ones at the end of the left zone,
+    // the clock in the centre), changing the models only where they differ.
     function update(found) {
         if (dragging) return;
         const all = fixedEntries.concat(found);
-        const order = Plasmoid.configuration.order || [];
-        all.sort((a, b) => {
-            const ia = order.indexOf(a.key), ib = order.indexOf(b.key);
-            if (ia >= 0 && ib >= 0) return ia - ib;
-            if (ia >= 0) return -1;
-            if (ib >= 0) return 1;
-            return a.title.localeCompare(b.title);
-        });
-        for (let i = 0; i < all.length; i++) {
-            const at = indexOfKey(all[i].key);
-            if (at < 0) icons.insert(i, all[i]);
+        const z = zones();
+        const placed = { left: [], center: [], right: [] };
+        for (const e of all) {
+            let zone = zoneNames.find(n => z[n].indexOf(e.key) >= 0);
+            if (!zone) zone = e.key === "clock" ? "center" : "left";
+            placed[zone].push(e);
+        }
+        for (const zone of zoneNames) {
+            const order = z[zone];
+            placed[zone].sort((a, b) => {
+                const ia = order.indexOf(a.key), ib = order.indexOf(b.key);
+                if (ia >= 0 && ib >= 0) return ia - ib;
+                if (ia >= 0) return -1;
+                if (ib >= 0) return 1;
+                return a.title.localeCompare(b.title);
+            });
+            sync(model(zone), placed[zone]);
+        }
+    }
+
+    function sync(m, list) {
+        for (let i = 0; i < list.length; i++) {
+            let at = -1;
+            for (let k = 0; k < m.count; k++) if (m.get(k).key === list[i].key) { at = k; break; }
+            if (at < 0) m.insert(i, list[i]);
             else {
-                if (at !== i) icons.move(at, i, 1);
-                icons.set(i, all[i]);
+                if (at !== i) m.move(at, i, 1);
+                m.set(i, list[i]);
             }
         }
-        while (icons.count > all.length) icons.remove(icons.count - 1);
+        while (m.count > list.length) m.remove(m.count - 1);
     }
 
-    function indexOfKey(key) {
-        for (let i = 0; i < icons.count; i++) if (icons.get(i).key === key) return i;
-        return -1;
+    function saveZones() {
+        const keys = m => { const out = []; for (let i = 0; i < m.count; i++) out.push(m.get(i).key); return out; };
+        Plasmoid.configuration.zoneLeft = keys(leftModel);
+        Plasmoid.configuration.zoneCenter = keys(centerModel);
+        Plasmoid.configuration.zoneRight = keys(rightModel);
     }
 
-    function saveOrder() {
-        const keys = [];
-        for (let i = 0; i < icons.count; i++) keys.push(icons.get(i).key);
-        Plasmoid.configuration.order = keys;
-    }
-
-    Timer {
-        interval: 3000; running: Plasmoid.configuration.iconsShown; repeat: true; triggeredOnStart: true
-        onTriggered: root.refresh()
-    }
+    Timer { interval: 3000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
 
     // The solid background follows the wallpaper and colour scheme (a no-op
-    // while nothing changed); only the icon instance runs it.
+    // while nothing changed).
     readonly property string colorTool: "\"$HOME/.local/bin/maprisma-panel-color\""
-    Timer {
-        interval: 10000; running: Plasmoid.configuration.iconsShown; repeat: true; triggeredOnStart: true
-        onTriggered: shell.run(root.colorTool)
-    }
+    Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: shell.run(root.colorTool) }
     function toggleBackground() { shell.run(root.colorTool + " --toggle") }
-
-    // --- keeping the next widget (the clock) centred ---------------------------------------
-
-    property real centredWidth: 0
-    property Item areaItem: null
-
-    // The panel's applet container holding this widget, and the width of the one
-    // right after it (the clock). children is a list property, not an array.
-    function nextWidgetWidth() {
-        let item = root.areaItem;
-        while (item && item.parent) {
-            const kids = item.parent.children;
-            if (String(item.parent).startsWith("QQuickGridLayout") || String(item.parent).startsWith("QQuickRowLayout")) {
-                let next = null;
-                for (let k = 0; k < kids.length; k++) {
-                    const c = kids[k];
-                    if (c === item || !c.visible || c.width <= 0 || c.x <= item.x) continue;
-                    if (!next || c.x < next.x) next = c;
-                }
-                return [item, next ? next.width : 0];
-            }
-            item = item.parent;
-        }
-        return [null, 0];
-    }
-
-    function recentre() {
-        if (!Plasmoid.configuration.iconsShown || !root.areaItem) return;
-        const [container, clockWidth] = nextWidgetWidth();
-        if (!container || clockWidth <= 0) return;
-        const screen = root.areaItem.Screen;
-        const left = container.mapToGlobal(0, 0).x - screen.virtualX;
-        const wanted = Math.round(screen.width / 2 - clockWidth / 2 - left);
-        if (Math.abs(wanted - root.centredWidth) > 1) root.centredWidth = wanted;
-    }
-
-    Timer {
-        interval: 2000; running: Plasmoid.configuration.iconsShown; repeat: true; triggeredOnStart: true
-        onTriggered: root.recentre()
-    }
 
     // --- clicks ----------------------------------------------------------------------
 
     function activate(entry, secondary) {
         if (entry.kind === "cmd") { shell.run(entry.command); return; }
+        if (entry.kind === "clock") { calendar.visible = !calendar.visible; return; }
         call(entry.service, entry.path, "org.kde.StatusNotifierItem", secondary ? "SecondaryActivate" : "Activate",
              [new DBus.int32(0), new DBus.int32(0)], "(ii)");
     }
@@ -222,9 +199,8 @@ PlasmoidItem {
 
     // The app's own menu: its items, a submenu shown as a titled section.
     function showMenu(entry, visualParent) {
-        if (entry.kind === "cmd") return;
+        if (entry.kind !== "sni") return;
         menu.service = entry.service;
-        menu.path = "/MenuBar";
         call(entry.service, entry.path, "org.freedesktop.DBus.Properties", "Get",
              [new DBus.string("org.kde.StatusNotifierItem"), new DBus.string("Menu")], "(ss)", v => {
                  const menuPath = String(plain(v[0]) || "/MenuBar");
@@ -248,96 +224,164 @@ PlasmoidItem {
             const id = plain(node[0]);
             const props = node[1] || {};
             const kids = node[2] || [];
-            if (props.visible === false || plain(props.visible) === false) continue;
+            if (plain(props.visible) === false) continue;
             const type = plain(props.type);
             const label = String(plain(props.label) || "").replace(/_(?!_)/g, "").replace(/__/g, "_");
             if (type === "separator") { menu.addMenuItem(menuItemComponent.createObject(menu, { separator: true })); continue; }
-            if (kids.length > 0 || plain(props["children-display"]) === "submenu" && kids.length > 0) {
-                menu.addSection(label);
-                addItems(kids);
-                continue;
-            }
+            if (kids.length > 0) { menu.addSection(label); addItems(kids); continue; }
             const toggle = plain(props["toggle-type"]);
-            const item = menuItemComponent.createObject(menu, {
-                itemId: id,
-                text: label,
+            menu.addMenuItem(menuItemComponent.createObject(menu, {
+                itemId: id, text: label,
                 enabled: plain(props.enabled) !== false,
                 checkable: toggle === "radio" || toggle === "checkmark",
                 checked: plain(props["toggle-state"]) === 1
-            });
-            menu.addMenuItem(item);
+            }));
         }
     }
 
-    // --- the row -----------------------------------------------------------------------
+    // --- the clock and its calendar ---------------------------------------------------------
+
+    property date now: new Date()
+    Timer { interval: 1000; running: true; repeat: true; onTriggered: root.now = new Date() }
+
+    PlasmaCore.Dialog {
+        id: calendar
+        visible: false
+        location: PlasmaCore.Types.TopEdge
+        type: PlasmaCore.Dialog.PopupMenu
+        hideOnWindowDeactivate: true
+        mainItem: PlasmaCalendar.MonthView {
+            width: Kirigami.Units.gridUnit * 22
+            height: Kirigami.Units.gridUnit * 20
+            today: root.now
+            showWeekNumbers: true
+        }
+    }
+
+    // --- dragging --------------------------------------------------------------------------
+
+    // Where a drop at x (in the area) would land: the zone whose part of the
+    // panel x is in (the borders halfway between the zones), and the place
+    // among that zone's entries.
+    function targetAt(x, area) {
+        const rows = { left: area.leftRow, center: area.centerRow, right: area.rightRow };
+        const end = r => r.x + Math.max(r.width, 1);
+        const b1 = (end(rows.left) + rows.center.x) / 2;
+        const b2 = (end(rows.center) + rows.right.x) / 2;
+        const zone = x < b1 ? "left" : x < b2 ? "center" : "right";
+        const row = rows[zone];
+        let index = 0;
+        for (let i = 0; i < row.children.length; i++) {
+            const c = row.children[i];
+            if (!c.isEntry) continue;
+            if (row.x + c.x + c.width / 2 < x) index++;
+        }
+        return [zone, index];
+    }
+
+    function drop() {
+        let fromZone = "", fromIndex = -1;
+        for (const zone of zoneNames) {
+            const m = model(zone);
+            for (let i = 0; i < m.count; i++) if (m.get(i).key === dragKey) { fromZone = zone; fromIndex = i; }
+        }
+        if (fromZone && targetZone) {
+            let to = targetIndex;
+            if (fromZone === targetZone) {
+                if (to > fromIndex) to--;
+                if (to !== fromIndex) model(fromZone).move(fromIndex, to, 1);
+            } else {
+                const entry = Object.assign({}, model(fromZone).get(fromIndex));
+                model(fromZone).remove(fromIndex);
+                model(targetZone).insert(Math.min(to, model(targetZone).count), entry);
+            }
+            saveZones();
+        }
+        dragging = false; dragKey = ""; targetZone = ""; targetIndex = -1;
+    }
+
+    // --- the panel -----------------------------------------------------------------------
 
     fullRepresentation: Item {
         id: area
-        Layout.minimumWidth: Plasmoid.configuration.iconsShown ? Math.max(row.implicitWidth, root.centredWidth) : Kirigami.Units.gridUnit
-        Layout.maximumWidth: Plasmoid.configuration.iconsShown ? Math.max(row.implicitWidth, root.centredWidth) : -1
-        Component.onCompleted: root.areaItem = area
-        // The icon instance takes exactly the width that puts the widget after it
-        // (the clock) in the middle of the screen, as Plasma's own spacers do; the
-        // empty-area instance takes all the rest.
-        Layout.fillWidth: !Plasmoid.configuration.iconsShown
-        Layout.preferredWidth: Plasmoid.configuration.iconsShown ? Math.max(row.implicitWidth, root.centredWidth) : 100000
+        Layout.fillWidth: true
+        Layout.minimumWidth: leftRow.width + centerRow.width + rightRow.width + Kirigami.Units.gridUnit * 2
+        Layout.preferredWidth: 100000
 
-        // The empty space: a left double-click toggles the panel background.
+        property alias leftRow: leftRow
+        property alias centerRow: centerRow
+        property alias rightRow: rightRow
+
+        // The empty panel: a left double-click toggles its background.
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton
             onDoubleClicked: root.toggleBackground()
         }
 
-    RowLayout {
-        id: row
-        visible: Plasmoid.configuration.iconsShown
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        spacing: Kirigami.Units.smallSpacing
+        // The centre zone is centred on the screen, not on this widget.
+        property real screenCentre: width / 2
+        function recentre() {
+            if (!area.Window.window) return;
+            const left = area.mapToGlobal(0, 0).x - area.Screen.virtualX;
+            screenCentre = area.Screen.width / 2 - left;
+        }
+        Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: area.recentre() }
+        onWidthChanged: recentre()
 
-        Repeater {
-            id: repeater
-            model: icons
-            delegate: Item {
+        Component {
+            id: entryDelegate
+            Item {
                 id: cell
                 required property int index
                 required property var model
-                Layout.preferredWidth: Math.round(row.height)
-                Layout.preferredHeight: Math.round(row.height)
-                Layout.fillHeight: true
-                opacity: root.dragging && root.dragIndex === index ? 0.55 : 1
-                scale: root.dragging && root.dragIndex === index ? 1.15 : 1
-                Behavior on scale { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+                property string zone: ""
+                readonly property bool isEntry: true
+                readonly property bool isClock: cell.model.kind === "clock"
+                width: isClock ? clockText.implicitWidth + Kirigami.Units.largeSpacing * 2 : area.height
+                height: area.height
+                opacity: root.dragging && root.dragKey === cell.model.key ? 0.45 : 1
 
-                // While dragging: a separator before every icon, so each slot is clear,
-                // and the dragged icon's new place outlined in the accent colour.
+                // While dragging: a separator before every entry, and the place
+                // a drop lands as an accent line.
                 Rectangle {
-                    visible: root.dragging && cell.index > 0
-                    width: 2; radius: 1
-                    height: Math.round(parent.height * 0.7)
+                    visible: root.dragging
+                    width: 1; height: Math.round(parent.height * 0.6)
                     anchors.verticalCenter: parent.verticalCenter
-                    x: -Math.round(row.spacing / 2) - 1
-                    color: Kirigami.Theme.textColor
-                    opacity: 0.35
+                    x: -Math.round(Kirigami.Units.smallSpacing / 2) - 1
+                    color: Kirigami.Theme.textColor; opacity: 0.3
                 }
                 Rectangle {
-                    visible: root.dragging && root.dragIndex === cell.index
-                    anchors.fill: parent
-                    radius: Kirigami.Units.smallSpacing
-                    color: "transparent"
-                    border.width: 2
-                    border.color: Kirigami.Theme.highlightColor
+                    visible: root.dragging && root.targetZone === cell.zone && root.targetIndex === cell.index
+                    width: 3; radius: 1; height: Math.round(parent.height * 0.85)
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: -Math.round(Kirigami.Units.smallSpacing / 2) - 2
+                    color: Kirigami.Theme.highlightColor
                 }
 
                 Kirigami.Icon {
+                    visible: !cell.isClock
                     anchors.fill: parent
                     anchors.margins: Math.round(parent.height * 0.12)
-                    source: cell.model.icon
+                    source: cell.isClock ? "" : cell.model.icon
                     active: mouse.containsMouse && !root.dragging
                 }
-                // An app that asks for attention (a recorded test, a running session…).
+                Column {
+                    id: clockText
+                    visible: cell.isClock
+                    anchors.centerIn: parent
+                    spacing: -Math.round(parent.height * 0.04)
+                    PlasmaComponents.Label {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        font.pixelSize: Math.round(cell.height * 0.40)
+                        text: Qt.formatTime(root.now, "HH:mm")
+                    }
+                    PlasmaComponents.Label {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        font.pixelSize: Math.round(cell.height * 0.32)
+                        text: Qt.formatDate(root.now, "dd.MM.yy")
+                    }
+                }
                 Rectangle {
                     visible: cell.model.attention
                     width: Math.round(parent.height * 0.22); height: width; radius: width / 2
@@ -347,7 +391,7 @@ PlasmoidItem {
 
                 PlasmaCore.ToolTipArea {
                     anchors.fill: parent
-                    mainText: cell.model.title
+                    mainText: cell.isClock ? Qt.formatDate(root.now, Qt.locale().dateFormat(Locale.LongFormat)) : cell.model.title
                     subText: cell.model.tooltip
                     active: !root.dragging
                 }
@@ -361,44 +405,74 @@ PlasmoidItem {
 
                     onPressAndHold: (event) => {
                         if (event.button !== Qt.LeftButton) return;
+                        root.dragKey = cell.model.key;
                         root.dragging = true;
-                        root.dragIndex = cell.index;
+                        const p = mapToItem(area, event.x, event.y);
+                        [root.targetZone, root.targetIndex] = root.targetAt(p.x, area);
                     }
                     onPositionChanged: (event) => {
                         if (!root.dragging) return;
-                        const p = mapToItem(row, event.x, event.y);
-                        const step = cell.width + row.spacing;
-                        const target = Math.max(0, Math.min(icons.count - 1, Math.floor(p.x / step)));
-                        if (target !== root.dragIndex) {
-                            icons.move(root.dragIndex, target, 1);
-                            root.dragIndex = target;
-                        }
+                        const p = mapToItem(area, event.x, event.y);
+                        [root.targetZone, root.targetIndex] = root.targetAt(p.x, area);
                     }
-                    onReleased: {
-                        if (!root.dragging) return;
-                        root.dragging = false;
-                        root.dragIndex = -1;
-                        root.saveOrder();
-                    }
-                    onCanceled: { root.dragging = false; root.dragIndex = -1; }
+                    onReleased: if (root.dragging) root.drop()
+                    onCanceled: { root.dragging = false; root.dragKey = ""; }
                     onClicked: (event) => {
-                        const entry = icons.get(cell.index);
-                        if (event.button === Qt.RightButton) root.showMenu(entry, cell);
-                        else root.activate(entry, event.button === Qt.MiddleButton);
+                        if (event.button === Qt.RightButton) root.showMenu(cell.model, cell);
+                        else root.activate(cell.model, event.button === Qt.MiddleButton);
                     }
                 }
             }
         }
 
-        // The end of the row: a drop past the last icon lands here.
-        Rectangle {
-            Layout.preferredWidth: 2
-            Layout.preferredHeight: Math.round(row.height * 0.6)
-            Layout.alignment: Qt.AlignVCenter
-            radius: 1
-            color: Kirigami.Theme.textColor
-            opacity: root.dragging ? 0.6 : 0.2
+        // An empty zone while dragging: a slot to drop into; at the end of a
+        // zone: the accent line when a drop lands after the last entry.
+        component ZoneEnd: Item {
+            property string zone
+            property int count
+            width: count === 0 ? (root.dragging ? area.height : 0) : 4
+            height: area.height
+            Rectangle {
+                visible: root.dragging && parent.count === 0
+                anchors.fill: parent; anchors.margins: Math.round(parent.height * 0.15)
+                radius: Kirigami.Units.smallSpacing
+                color: "transparent"
+                border.width: 1
+                border.color: root.targetZone === parent.zone ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+                opacity: root.targetZone === parent.zone ? 1 : 0.35
+            }
+            Rectangle {
+                visible: root.dragging && parent.count > 0 && root.targetZone === parent.zone && root.targetIndex >= parent.count
+                width: 3; radius: 1; height: Math.round(parent.height * 0.85)
+                anchors.verticalCenter: parent.verticalCenter
+                color: Kirigami.Theme.highlightColor
+            }
         }
-    }
+
+        Row {
+            id: leftRow
+            anchors.left: parent.left
+            height: parent.height
+            spacing: Kirigami.Units.smallSpacing
+            Repeater { model: leftModel; delegate: entryDelegate; onItemAdded: (i, item) => item.zone = "left" }
+            ZoneEnd { zone: "left"; count: leftModel.count }
+        }
+        Row {
+            id: centerRow
+            x: Math.round(Math.max(leftRow.width + Kirigami.Units.gridUnit,
+                                   Math.min(area.screenCentre - width / 2, rightRow.x - width - Kirigami.Units.gridUnit)))
+            height: parent.height
+            spacing: Kirigami.Units.smallSpacing
+            Repeater { model: centerModel; delegate: entryDelegate; onItemAdded: (i, item) => item.zone = "center" }
+            ZoneEnd { zone: "center"; count: centerModel.count }
+        }
+        Row {
+            id: rightRow
+            anchors.right: parent.right
+            height: parent.height
+            spacing: Kirigami.Units.smallSpacing
+            Repeater { model: rightModel; delegate: entryDelegate; onItemAdded: (i, item) => item.zone = "right" }
+            ZoneEnd { zone: "right"; count: rightModel.count }
+        }
     }
 }

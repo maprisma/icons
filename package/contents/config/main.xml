@@ -6,6 +6,18 @@
       <label>The icons' order (their ids), as the user dragged them</label>
       <default></default>
     </entry>
+    <entry name="zoneLeft" type="StringList">
+      <label>Ids in the left zone, in order</label>
+      <default></default>
+    </entry>
+    <entry name="zoneCenter" type="StringList">
+      <label>Ids in the centre zone (around the clock), in order</label>
+      <default>clock</default>
+    </entry>
+    <entry name="zoneRight" type="StringList">
+      <label>Ids in the right zone, in order</label>
+      <default></default>
+    </entry>
     <entry name="iconsShown" type="Bool">
       <label>Show the Maprisma icons (off: only an empty area that toggles the panel background on double-click)</label>
       <default>true</default>
