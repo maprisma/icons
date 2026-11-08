@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""maprisma-panel-color: the panel's solid background in a colour taken from the wallpaper.
+
+Plasma draws the panel with its Plasma style (Breeze), in the colour scheme's window colour,
+the same colour every app window uses. This writes a tiny Plasma style that overrides only
+the panel background (everything else falls back to Breeze): its colour is the wallpaper's
+average colour, brought to the scheme's own lightness so the panel text stays readable.
+
+Runs again when the wallpaper or the colour scheme changed (cheap no-op otherwise); two
+style names alternate (maprisma-panel-a / -b), so Plasma reloads it.
+
+  maprisma-panel-color            apply when something changed
+  maprisma-panel-color --force    apply now
+  maprisma-panel-color --toggle   solid <-> transparent (the panel's double-click)
+  maprisma-panel-color --off      back to Breeze (default)
+Transparent: the panel background and its shadow fully transparent (the panel's own
+opacity setting cannot be changed from a script), the wallpaper shows through.
+Stdlib only, plus ImageMagick (magick) for the average colour.
+"""
+import colorsys
+import gzip
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config')
+DATA = Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share')
+CACHE = Path(os.environ.get('XDG_CACHE_HOME') or HOME / '.cache') / 'maprisma-panel'
+BREEZE = Path('/usr/share/plasma/desktoptheme/default')
+NAMES = ('maprisma-panel-a', 'maprisma-panel-b')
+PARTS = ('widgets/panel-background.svgz', 'opaque/widgets/panel-background.svgz',
+         'solid/widgets/panel-background.svgz', 'translucent/widgets/panel-background.svgz')
+
+
+def ini_value(path, group, key):
+    current = None
+    try:
+        for line in path.read_text(errors='replace').splitlines():
+            line = line.strip()
+            if line.startswith('[') and line.endswith(']'):
+                current = line[1:-1]
+            elif current == group and '=' in line and line.split('=', 1)[0].strip() == key:
+                return line.split('=', 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def kde_rgb(value):
+    try:
+        parts = [int(p) for p in (value or '').split(',')[:3]]
+        return tuple(parts) if len(parts) == 3 and all(0 <= p <= 255 for p in parts) else None
+    except ValueError:
+        return None
+
+
+def wallpaper():
+    """The image of the first desktop with the image plugin (plasmashell's config)."""
+    text = (CONFIG / 'plasma-org.kde.plasma.desktop-appletsrc').read_text(errors='replace')
+    m = re.search(r'^\[Containments\]\[\d+\]\[Wallpaper\]\[org\.kde\.image\]\[General\]\n(?:[^\[].*\n)*?Image=(.+)$',
+                  text, re.M)
+    if not m:
+        return None
+    url = m.group(1).strip()
+    if url.startswith('file://'):
+        from urllib.parse import unquote
+        url = unquote(url[7:])
+    return Path(url) if url.startswith('/') and Path(url).is_file() else None
+
+
+def average(image):
+    out = subprocess.run(['magick', str(image) + '[0]', '-resize', '1x1!', '-depth', '8', 'txt:-'],
+                         capture_output=True, text=True, timeout=20)
+    m = re.search(r'#([0-9A-Fa-f]{6})', out.stdout)
+    if not m:
+        raise RuntimeError(f'no colour from {image}: {out.stderr.strip()[:200]}')
+    h = m.group(1)
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def panel_colour(avg, window):
+    """The wallpaper's hue, at the scheme window colour's lightness (text stays readable)."""
+    h, _, s = colorsys.rgb_to_hls(*(c / 255 for c in avg))
+    _, wl, _ = colorsys.rgb_to_hls(*(c / 255 for c in window))
+    dark = wl < 0.5
+    lightness = min(max(wl, 0.10), 0.22) if dark else max(min(wl, 0.94), 0.82)
+    r, g, b = colorsys.hls_to_rgb(h, lightness, min(s, 0.55))
+    return '#%02x%02x%02x' % (round(r * 255), round(g * 255), round(b * 255))
+
+
+def scheme_colours():
+    kg = CONFIG / 'kdeglobals'
+    get = lambda g, k, d: '#%02x%02x%02x' % (kde_rgb(ini_value(kg, g, k)) or d)
+    return {
+        'Text': get('Colors:Window', 'ForegroundNormal', (49, 54, 59)),
+        'Background': get('Colors:Window', 'BackgroundNormal', (239, 240, 241)),
+        'Highlight': get('Colors:Selection', 'BackgroundNormal', (61, 174, 233)),
+        'ViewText': get('Colors:View', 'ForegroundNormal', (49, 54, 59)),
+        'ViewBackground': get('Colors:View', 'BackgroundNormal', (252, 252, 252)),
+        'ViewHover': get('Colors:View', 'DecorationHover', (61, 174, 233)),
+        'ViewFocus': get('Colors:View', 'DecorationFocus', (61, 174, 233)),
+        'ButtonText': get('Colors:Button', 'ForegroundNormal', (49, 54, 59)),
+        'ButtonBackground': get('Colors:Button', 'BackgroundNormal', (239, 240, 241)),
+        'ButtonHover': get('Colors:Button', 'DecorationHover', (61, 174, 233)),
+        'ButtonFocus': get('Colors:Button', 'DecorationFocus', (61, 174, 233)),
+        'NegativeText': get('Colors:Window', 'ForegroundNegative', (218, 68, 83)),
+        'PositiveText': get('Colors:Window', 'ForegroundPositive', (39, 174, 96)),
+        'NeutralText': get('Colors:Window', 'ForegroundNeutral', (246, 116, 0)),
+    }
+
+
+def fixed_svg(svg, colours, transparent=False):
+    """The stylesheet renamed (Plasma then leaves it alone) with these colours in it;
+    transparent: every coloured part and the shadow invisible."""
+    def rule(m):
+        colour = colours.get(m.group(1))
+        if not colour:
+            return m.group(0)
+        hide = ' fill-opacity:0; stroke-opacity:0; stop-opacity:0;' if transparent else ''
+        return f'.ColorScheme-{m.group(1)} {{ color:{colour}; stop-color:{colour};{hide} }}'
+    svg = re.sub(r'\.ColorScheme-([A-Za-z]+)\s*\{[^}]*\}', rule, svg)
+    if transparent:
+        svg = re.sub(r'(<[a-zA-Z:]+\b[^>]*\bid="shadow-[^"]*")', r'\1 opacity="0"', svg)
+    return svg.replace('id="current-color-scheme"', 'id="maprisma-panel-colours"')
+
+
+def apply(name, colour, transparent):
+    root = DATA / 'plasma/desktoptheme' / name
+    colours = scheme_colours() | {'Background': colour}
+    for part in PARTS:
+        source = BREEZE / part
+        if not source.is_file():
+            continue
+        target = root / part
+        target.parent.mkdir(parents=True, exist_ok=True)
+        svg = gzip.decompress(source.read_bytes()).decode()
+        target.write_bytes(gzip.compress(fixed_svg(svg, colours, transparent).encode()))
+    (root / 'metadata.json').write_text(json.dumps({
+        'KPlugin': {'Id': name, 'Name': 'Maprisma panel', 'Description':
+                    'Breeze with the panel in a colour from the wallpaper (maprisma-panel-color)',
+                    'License': 'LGPL-2.0-or-later', 'Version': '1.0'},
+        'X-Plasma-API-Minimum-Version': '6.0',
+    }, indent=1))
+    (root / 'plasmarc').write_text('[Theme]\nFallbackTheme=default\n')
+    subprocess.run(['plasma-apply-desktoptheme', name], capture_output=True, timeout=30)
+
+
+def main():
+    CACHE.mkdir(parents=True, exist_ok=True)
+    state_file = CACHE / 'state.json'
+    current = ini_value(CONFIG / 'plasmarc', 'Theme', 'name') or 'default'
+    if '--off' in sys.argv:
+        subprocess.run(['plasma-apply-desktoptheme', 'default'], capture_output=True, timeout=30)
+        state_file.unlink(missing_ok=True)
+        return 0
+    image = wallpaper()
+    if image is None:
+        print('no wallpaper image', file=sys.stderr)
+        return 1
+    kg = CONFIG / 'kdeglobals'
+    try:
+        state = json.loads(state_file.read_text())
+    except (OSError, ValueError):
+        state = {}
+    mode = state.get('mode', 'solid')
+    if '--toggle' in sys.argv:
+        mode = 'transparent' if mode == 'solid' else 'solid'
+    key = f'{image}|{image.stat().st_mtime_ns}|{kg.stat().st_mtime_ns if kg.exists() else 0}|{mode}'
+    if state.get('key') == key and current in NAMES and '--force' not in sys.argv:
+        return 0
+    window = kde_rgb(ini_value(kg, 'Colors:Window', 'BackgroundNormal')) or (32, 35, 38)
+    colour = panel_colour(average(image), window)
+    name = NAMES[1] if current == NAMES[0] else NAMES[0]
+    apply(name, colour, mode == 'transparent')
+    state_file.write_text(json.dumps({'key': key, 'colour': colour, 'style': name, 'mode': mode}))
+    print(mode, colour)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

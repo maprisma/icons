@@ -6,8 +6,14 @@
  *
  * Clicks do what the tray icon does: left = Activate, middle =
  * SecondaryActivate, right = the app's own menu (com.canonical.dbusmenu).
+ *
+ * The widget also fills the empty panel space next to it: a left double-click
+ * there switches the panel between a solid background in a colour from the
+ * wallpaper and a transparent one (maprisma-panel-color). A second instance
+ * with "iconsShown" off is only such an area (e.g. right of the clock).
  */
 import QtQuick
+import QtQuick.Window
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
@@ -136,7 +142,59 @@ PlasmoidItem {
         Plasmoid.configuration.order = keys;
     }
 
-    Timer { interval: 3000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+    Timer {
+        interval: 3000; running: Plasmoid.configuration.iconsShown; repeat: true; triggeredOnStart: true
+        onTriggered: root.refresh()
+    }
+
+    // The solid background follows the wallpaper and colour scheme (a no-op
+    // while nothing changed); only the icon instance runs it.
+    readonly property string colorTool: "\"$HOME/.local/bin/maprisma-panel-color\""
+    Timer {
+        interval: 10000; running: Plasmoid.configuration.iconsShown; repeat: true; triggeredOnStart: true
+        onTriggered: shell.run(root.colorTool)
+    }
+    function toggleBackground() { shell.run(root.colorTool + " --toggle") }
+
+    // --- keeping the next widget (the clock) centred ---------------------------------------
+
+    property real centredWidth: 0
+    property Item areaItem: null
+
+    // The panel's applet container holding this widget, and the width of the one
+    // right after it (the clock). children is a list property, not an array.
+    function nextWidgetWidth() {
+        let item = root.areaItem;
+        while (item && item.parent) {
+            const kids = item.parent.children;
+            if (String(item.parent).startsWith("QQuickGridLayout") || String(item.parent).startsWith("QQuickRowLayout")) {
+                let next = null;
+                for (let k = 0; k < kids.length; k++) {
+                    const c = kids[k];
+                    if (c === item || !c.visible || c.width <= 0 || c.x <= item.x) continue;
+                    if (!next || c.x < next.x) next = c;
+                }
+                return [item, next ? next.width : 0];
+            }
+            item = item.parent;
+        }
+        return [null, 0];
+    }
+
+    function recentre() {
+        if (!Plasmoid.configuration.iconsShown || !root.areaItem) return;
+        const [container, clockWidth] = nextWidgetWidth();
+        if (!container || clockWidth <= 0) return;
+        const screen = root.areaItem.Screen;
+        const left = container.mapToGlobal(0, 0).x - screen.virtualX;
+        const wanted = Math.round(screen.width / 2 - clockWidth / 2 - left);
+        if (Math.abs(wanted - root.centredWidth) > 1) root.centredWidth = wanted;
+    }
+
+    Timer {
+        interval: 2000; running: Plasmoid.configuration.iconsShown; repeat: true; triggeredOnStart: true
+        onTriggered: root.recentre()
+    }
 
     // --- clicks ----------------------------------------------------------------------
 
@@ -213,11 +271,31 @@ PlasmoidItem {
 
     // --- the row -----------------------------------------------------------------------
 
-    fullRepresentation: RowLayout {
+    fullRepresentation: Item {
+        id: area
+        Layout.minimumWidth: Plasmoid.configuration.iconsShown ? Math.max(row.implicitWidth, root.centredWidth) : Kirigami.Units.gridUnit
+        Layout.maximumWidth: Plasmoid.configuration.iconsShown ? Math.max(row.implicitWidth, root.centredWidth) : -1
+        Component.onCompleted: root.areaItem = area
+        // The icon instance takes exactly the width that puts the widget after it
+        // (the clock) in the middle of the screen, as Plasma's own spacers do; the
+        // empty-area instance takes all the rest.
+        Layout.fillWidth: !Plasmoid.configuration.iconsShown
+        Layout.preferredWidth: Plasmoid.configuration.iconsShown ? Math.max(row.implicitWidth, root.centredWidth) : 100000
+
+        // The empty space: a left double-click toggles the panel background.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            onDoubleClicked: root.toggleBackground()
+        }
+
+    RowLayout {
         id: row
+        visible: Plasmoid.configuration.iconsShown
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
         spacing: Kirigami.Units.smallSpacing
-        Layout.minimumWidth: implicitWidth
-        Layout.preferredWidth: implicitWidth
 
         Repeater {
             id: repeater
@@ -232,6 +310,26 @@ PlasmoidItem {
                 opacity: root.dragging && root.dragIndex === index ? 0.55 : 1
                 scale: root.dragging && root.dragIndex === index ? 1.15 : 1
                 Behavior on scale { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+
+                // While dragging: a separator before every icon, so each slot is clear,
+                // and the dragged icon's new place outlined in the accent colour.
+                Rectangle {
+                    visible: root.dragging && cell.index > 0
+                    width: 2; radius: 1
+                    height: Math.round(parent.height * 0.7)
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: -Math.round(row.spacing / 2) - 1
+                    color: Kirigami.Theme.textColor
+                    opacity: 0.35
+                }
+                Rectangle {
+                    visible: root.dragging && root.dragIndex === cell.index
+                    anchors.fill: parent
+                    radius: Kirigami.Units.smallSpacing
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Kirigami.Theme.highlightColor
+                }
 
                 Kirigami.Icon {
                     anchors.fill: parent
@@ -291,5 +389,16 @@ PlasmoidItem {
                 }
             }
         }
+
+        // The end of the row: a drop past the last icon lands here.
+        Rectangle {
+            Layout.preferredWidth: 2
+            Layout.preferredHeight: Math.round(row.height * 0.6)
+            Layout.alignment: Qt.AlignVCenter
+            radius: 1
+            color: Kirigami.Theme.textColor
+            opacity: root.dragging ? 0.6 : 0.2
+        }
+    }
     }
 }
