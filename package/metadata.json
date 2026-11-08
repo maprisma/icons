@@ -1,0 +1,14 @@
+{
+  "KPlugin": {
+    "Id": "com.maprisma.panel",
+    "Name": "Maprisma Icons",
+    "Description": "The Maprisma apps' icons in one row; click and hold an icon to drag it to another place",
+    "Icon": "com.maprisma.Maprisma",
+    "Authors": [{ "Name": "Uwe Bruckhaus", "Email": "uwe.bruckhaus@t-online.de" }],
+    "License": "MIT",
+    "Version": "1.0",
+    "Category": "System Information"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

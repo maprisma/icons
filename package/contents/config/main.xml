@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="order" type="StringList">
+      <label>The icons' order (their ids), as the user dragged them</label>
+      <default></default>
+    </entry>
+  </group>
+</kcfg>
