@@ -197,6 +197,7 @@ PlasmoidItem {
         mainItem: ColumnLayout {
             spacing: 0
             width: Math.max(Kirigami.Units.gridUnit * 14, implicitWidth)
+            height: implicitHeight
             Repeater {
                 model: menuModel
                 delegate: Loader {
