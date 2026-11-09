@@ -48,6 +48,12 @@ PlasmoidItem {
     property string dragKey: ""
     property string targetZone: ""
     property int targetIndex: -1
+    // The saved zones and hidden list when the drag began: changed meanwhile (by Maprisma
+    // Manager), the drop is dropped instead of saving the stale rows over them.
+    property string dragConfig: ""
+    function configNow() {
+        return JSON.stringify([zones(), Array.from(Plasmoid.configuration.hidden || [])]);
+    }
 
     ListModel { id: leftModel }
     ListModel { id: centerModel }
@@ -121,9 +127,11 @@ PlasmoidItem {
 
     // Each entry into its zone and place (new ones at the end of the left zone,
     // the clock in the centre), changing the models only where they differ.
+    // Hidden ids (the "hidden" list) are left out everywhere, fixed entries too.
     function update(found) {
         if (dragging) return;
-        const all = fixedEntries.concat(found);
+        const hidden = Array.from(Plasmoid.configuration.hidden || []);
+        const all = fixedEntries.concat(found).filter(e => hidden.indexOf(e.key) < 0);
         const z = zones();
         const placed = { left: [], center: [], right: [] };
         for (const e of all) {
@@ -333,6 +341,11 @@ PlasmoidItem {
     }
 
     function drop() {
+        if (configNow() !== dragConfig) {
+            dragging = false; dragKey = ""; targetZone = ""; targetIndex = -1;
+            refresh();
+            return;
+        }
         let fromZone = "", fromIndex = -1;
         for (const zone of zoneNames) {
             const m = model(zone);
@@ -459,6 +472,7 @@ PlasmoidItem {
                     onPressAndHold: (event) => {
                         if (event.button !== Qt.LeftButton) return;
                         root.dragKey = cell.model.key;
+                        root.dragConfig = root.configNow();
                         root.dragging = true;
                         const p = mapToItem(area, event.x, event.y);
                         [root.targetZone, root.targetIndex] = root.targetAt(p.x, area);

@@ -18,6 +18,10 @@
       <label>Ids in the right zone, in order</label>
       <default></default>
     </entry>
+    <entry name="hidden" type="StringList">
+      <label>Ids not shown at all (also fixed entries like maprisma-launcher and the clock); Maprisma Manager writes it</label>
+      <default></default>
+    </entry>
     <entry name="iconsShown" type="Bool">
       <label>Show the Maprisma icons (off: only an empty area that toggles the panel background on double-click)</label>
       <default>true</default>
