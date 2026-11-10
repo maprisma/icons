@@ -436,15 +436,22 @@ PlasmoidItem {
                     id: clockText
                     visible: cell.isClock
                     anchors.centerIn: parent
-                    spacing: -Math.round(parent.height * 0.04)
+                    spacing: 0
+                    // Big enough to read at a glance: the time half the panel's height, the date
+                    // a little smaller; each line only as high as its letters, so both fit.
                     PlasmaComponents.Label {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        font.pixelSize: Math.round(cell.height * 0.40)
+                        font.pixelSize: Math.round(cell.height * 0.50)
+                        font.weight: Font.DemiBold
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Math.round(cell.height * 0.50)
                         text: Qt.formatTime(root.now, "HH:mm")
                     }
                     PlasmaComponents.Label {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        font.pixelSize: Math.round(cell.height * 0.32)
+                        font.pixelSize: Math.round(cell.height * 0.37)
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Math.round(cell.height * 0.40)
                         text: Qt.formatDate(root.now, "dd.MM.yy")
                     }
                 }
