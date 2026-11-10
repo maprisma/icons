@@ -432,28 +432,15 @@ PlasmoidItem {
                     source: cell.isClock ? "" : cell.model.icon
                     active: mouse.containsMouse && !root.dragging
                 }
-                Column {
+                // One line as COSMIC's panel clock: weekday, day and month in the locale's words,
+                // then the time (24 h), in the panel's text at nearly half its height.
+                PlasmaComponents.Label {
                     id: clockText
                     visible: cell.isClock
                     anchors.centerIn: parent
-                    spacing: 0
-                    // Big enough to read at a glance: the time half the panel's height, the date
-                    // a little smaller; each line only as high as its letters, so both fit.
-                    PlasmaComponents.Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        font.pixelSize: Math.round(cell.height * 0.50)
-                        font.weight: Font.DemiBold
-                        lineHeightMode: Text.FixedHeight
-                        lineHeight: Math.round(cell.height * 0.50)
-                        text: Qt.formatTime(root.now, "HH:mm")
-                    }
-                    PlasmaComponents.Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        font.pixelSize: Math.round(cell.height * 0.37)
-                        lineHeightMode: Text.FixedHeight
-                        lineHeight: Math.round(cell.height * 0.40)
-                        text: Qt.formatDate(root.now, "dd.MM.yy")
-                    }
+                    font.pixelSize: Math.round(cell.height * 0.47)
+                    font.weight: Font.DemiBold
+                    text: Qt.locale().toString(root.now, "ddd d. MMM") + "   " + Qt.formatTime(root.now, "HH:mm")
                 }
                 Rectangle {
                     visible: cell.model.attention
