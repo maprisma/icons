@@ -11,7 +11,7 @@ to another place. The order is kept.
 - Hide the same icons in the system tray (System Tray settings → Entries → Always hidden), so
   they are not shown twice.
 
-- The `hidden` list in the widget's config (`[General] hidden`, written by Maprisma Manager through
+- The `hidden` list in the widget's config (`[General] hidden`, written by Maprisma Settings through
   plasmashell's scripting API) takes ids out of the panel: tray ids and the fixed entries
   `maprisma-launcher` and `clock`. Hidden ids are never put back into a zone. Not installed yet: it
   comes with the next `./install.sh` in a KDE session.

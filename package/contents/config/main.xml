@@ -19,7 +19,7 @@
       <default></default>
     </entry>
     <entry name="hidden" type="StringList">
-      <label>Ids not shown at all (also fixed entries like maprisma-launcher and the clock); Maprisma Manager writes it</label>
+      <label>Ids not shown at all (also fixed entries like maprisma-launcher and the clock); Maprisma Settings writes it</label>
       <default></default>
     </entry>
     <entry name="iconsShown" type="Bool">
