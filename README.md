@@ -17,3 +17,10 @@ to another place. The order is kept.
   comes with the next `./install.sh` in a KDE session.
 
 Install: `./install.sh`, then right-click the panel → Add Widgets… → "Maprisma Icons".
+
+## Colours
+
+As in Maprisma Shell and on COSMIC, every icon is drawn in the panel's text colour, and an
+app that is on (its tray icon is `<id>-active-symbolic`: lights lit, device connected,
+model loaded …) in the colour scheme's accent. Maprisma Launcher shows the same glyph as
+Maprisma Shell, in the accent while its window is open. Hovering an icon shows its name.

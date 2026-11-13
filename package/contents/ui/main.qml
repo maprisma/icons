@@ -23,6 +23,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.plasma.workspace.dbus as DBus
 import org.kde.plasma.workspace.calendar as PlasmaCalendar
 import org.kde.plasma.plasma5support as P5Support
+import org.kde.taskmanager as TaskManager
 
 PlasmoidItem {
     id: root
@@ -31,6 +32,27 @@ PlasmoidItem {
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
 
     readonly property var zoneNames: ["left", "center", "right"]
+
+    // The Maprisma bar-icon colours (as Maprisma Shell and COSMIC): every icon in the
+    // panel's text colour, an app that is "on" (its tray icon is "<id>-active-symbolic")
+    // in the scheme's accent. Maprisma Launcher is on while its window is open.
+    function isActiveIcon(name) { return /-active-symbolic$/.test(String(name)); }
+    TaskManager.TasksModel {
+        id: tasks
+        filterByVirtualDesktop: false
+        filterByScreen: false
+        filterByActivity: false
+        filterMinimized: false
+        onCountChanged: root.scanLauncher()
+        onDataChanged: root.scanLauncher()
+    }
+    property bool launcherOpen: false
+    function scanLauncher() {
+        let open = false;
+        for (let i = 0; i < tasks.count && !open; i++)
+            open = String(tasks.data(tasks.index(i, 0), TaskManager.AbstractTasksModel.AppId)).startsWith("com.maprisma.Launcher");
+        launcherOpen = open;
+    }
 
     // Entries that are not tray icons: Maprisma Launcher (shown/hidden by its
     // command) and the clock.
@@ -419,6 +441,7 @@ PlasmoidItem {
                 property string zone: ""
                 readonly property bool isEntry: true
                 readonly property bool isClock: cell.model.kind === "clock"
+                readonly property bool isLauncher: cell.model.key === "maprisma-launcher"
                 width: isClock ? clockText.implicitWidth + Kirigami.Units.largeSpacing * 2 : area.height
                 height: area.height
                 opacity: root.dragging && root.dragKey === cell.model.key ? 0.45 : 1
@@ -441,11 +464,23 @@ PlasmoidItem {
                 }
 
                 Kirigami.Icon {
-                    visible: !cell.isClock
+                    visible: !cell.isClock && !cell.isLauncher
                     anchors.fill: parent
                     anchors.margins: Math.round(parent.height * 0.12)
-                    source: cell.isClock ? "" : cell.model.icon
+                    source: cell.isClock || cell.isLauncher ? "" : cell.model.icon
                     active: mouse.containsMouse && !root.dragging
+                    // "On": the whole symbol in the accent, as Maprisma Shell draws it.
+                    isMask: root.isActiveIcon(cell.model.icon)
+                    color: Kirigami.Theme.highlightColor
+                }
+                // Maprisma Launcher: the glyph Maprisma Shell shows, white, the accent while open.
+                PlasmaComponents.Label {
+                    visible: cell.isLauncher
+                    anchors.centerIn: parent
+                    text: "\u{f08c7}"
+                    font.family: "JetBrainsMono Nerd Font"
+                    font.pixelSize: Math.round(cell.height * 0.6)
+                    color: root.launcherOpen ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
                 }
                 // One line as COSMIC's panel clock: weekday, day and month in the locale's words,
                 // then the time (24 h), in the panel's text at nearly half its height.
