@@ -13,6 +13,10 @@ style names alternate (maprisma-panel-a / -b), so Plasma reloads it.
   maprisma-panel-color --force    apply now
   maprisma-panel-color --toggle   solid <-> transparent (the panel's double-click)
   maprisma-panel-color --off      back to Breeze (default)
+Without a wallpaper image (a slideshow, a plain colour, another wallpaper plugin) the solid
+panel takes the colour scheme's window colour; transparent needs no wallpaper at all.
+A failed plasma-apply-desktoptheme is reported (exit 1) and not remembered, so the next run
+tries again.
 Transparent: the panel background and its shadow fully transparent (the panel's own
 opacity setting cannot be changed from a script), the wallpaper shows through.
 Stdlib only, plus ImageMagick (magick) for the average colour.
@@ -60,7 +64,10 @@ def kde_rgb(value):
 
 def wallpaper():
     """The image of the first desktop with the image plugin (plasmashell's config)."""
-    text = (CONFIG / 'plasma-org.kde.plasma.desktop-appletsrc').read_text(errors='replace')
+    try:
+        text = (CONFIG / 'plasma-org.kde.plasma.desktop-appletsrc').read_text(errors='replace')
+    except OSError:
+        return None
     m = re.search(r'^\[Containments\]\[\d+\]\[Wallpaper\]\[org\.kde\.image\]\[General\]\n(?:[^\[].*\n)*?Image=(.+)$',
                   text, re.M)
     if not m:
@@ -146,7 +153,21 @@ def apply(name, colour, transparent):
         'X-Plasma-API-Minimum-Version': '6.0',
     }, indent=1))
     (root / 'plasmarc').write_text('[Theme]\nFallbackTheme=default\n')
-    subprocess.run(['plasma-apply-desktoptheme', name], capture_output=True, timeout=30)
+    return apply_theme(name)
+
+
+def apply_theme(name):
+    """plasma-apply-desktoptheme NAME; True when it worked (else the reason on stderr)."""
+    try:
+        done = subprocess.run(['plasma-apply-desktoptheme', name], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f'plasma-apply-desktoptheme {name}: {error}', file=sys.stderr)
+        return False
+    if done.returncode != 0:
+        print(f'plasma-apply-desktoptheme {name} failed ({done.returncode}): '
+              f'{(done.stderr or done.stdout).strip()[:300]}', file=sys.stderr)
+        return False
+    return True
 
 
 def main():
@@ -154,13 +175,11 @@ def main():
     state_file = CACHE / 'state.json'
     current = ini_value(CONFIG / 'plasmarc', 'Theme', 'name') or 'default'
     if '--off' in sys.argv:
-        subprocess.run(['plasma-apply-desktoptheme', 'default'], capture_output=True, timeout=30)
+        if not apply_theme('default'):
+            return 1
         state_file.unlink(missing_ok=True)
         return 0
     image = wallpaper()
-    if image is None:
-        print('no wallpaper image', file=sys.stderr)
-        return 1
     kg = CONFIG / 'kdeglobals'
     try:
         state = json.loads(state_file.read_text())
@@ -169,13 +188,19 @@ def main():
     mode = state.get('mode', 'solid')
     if '--toggle' in sys.argv:
         mode = 'transparent' if mode == 'solid' else 'solid'
-    key = f'{image}|{image.stat().st_mtime_ns}|{kg.stat().st_mtime_ns if kg.exists() else 0}|{mode}'
+    picture = f'{image}|{image.stat().st_mtime_ns}' if image is not None else 'no-image'
+    key = f'{picture}|{kg.stat().st_mtime_ns if kg.exists() else 0}|{mode}'
     if state.get('key') == key and current in NAMES and '--force' not in sys.argv:
         return 0
     window = kde_rgb(ini_value(kg, 'Colors:Window', 'BackgroundNormal')) or (32, 35, 38)
-    colour = panel_colour(average(image), window)
+    if image is not None:
+        colour = panel_colour(average(image), window)
+    else:
+        # No image to sample (or transparent, where the colour is not seen): the scheme's own.
+        colour = '#%02x%02x%02x' % window
     name = NAMES[1] if current == NAMES[0] else NAMES[0]
-    apply(name, colour, mode == 'transparent')
+    if not apply(name, colour, mode == 'transparent'):
+        return 1
     state_file.write_text(json.dumps({'key': key, 'colour': colour, 'style': name, 'mode': mode}))
     print(mode, colour)
     return 0
