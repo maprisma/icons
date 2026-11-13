@@ -43,6 +43,10 @@ PlasmoidItem {
         command: "", service: "", path: "", attention: false
     }]
 
+    // Settings › iconsShown off: only the empty area (its double-click still toggles the
+    // panel background), no icons and no clock.
+    readonly property bool iconsShown: Plasmoid.configuration.iconsShown !== false
+
     // The drag: the entry's key, and where it would land.
     property bool dragging: false
     property string dragKey: ""
@@ -69,12 +73,22 @@ PlasmoidItem {
 
     // --- D-Bus -----------------------------------------------------------------------
 
-    function call(service, path, iface, member, args, signature, done) {
+    // done(values) on success; failed() when the call errs or cannot be made (a tray item
+    // that went away meanwhile), so a caller counting replies still finishes.
+    function call(service, path, iface, member, args, signature, done, failed) {
         const message = { service: service, path: path, iface: iface, member: member, arguments: args };
         if (signature) message.signature = signature;
+        let settled = false;  // one answer per call, whichever callback brings it
         DBus.SessionBus.asyncCall(message, reply => {
-            if (!reply.isError && done) done(reply.values);
-        }, () => {});
+            if (settled) return;
+            settled = true;
+            if (!reply.isError) { if (done) done(reply.values); }
+            else if (failed) failed();
+        }, () => {
+            if (settled) return;
+            settled = true;
+            if (failed) failed();
+        });
     }
 
     // Values come as {value: …} or plain.
@@ -111,7 +125,7 @@ PlasmoidItem {
                                   });
                               }
                               finish();
-                          });
+                          }, finish);
                  }
              });
     }
@@ -371,7 +385,8 @@ PlasmoidItem {
     fullRepresentation: Item {
         id: area
         Layout.fillWidth: true
-        Layout.minimumWidth: leftRow.width + centerRow.width + rightRow.width + Kirigami.Units.gridUnit * 2
+        Layout.minimumWidth: (root.iconsShown ? leftRow.width + centerRow.width + rightRow.width : 0)
+                             + Kirigami.Units.gridUnit * 2
         Layout.preferredWidth: 100000
 
         property alias leftRow: leftRow
@@ -512,6 +527,7 @@ PlasmoidItem {
 
         Row {
             id: leftRow
+            visible: root.iconsShown
             anchors.left: parent.left
             height: parent.height
             spacing: Kirigami.Units.smallSpacing
@@ -520,6 +536,7 @@ PlasmoidItem {
         }
         Row {
             id: centerRow
+            visible: root.iconsShown
             x: Math.round(Math.max(leftRow.width + Kirigami.Units.gridUnit,
                                    Math.min(area.screenCentre - width / 2, rightRow.x - width - Kirigami.Units.gridUnit)))
             height: parent.height
@@ -529,6 +546,7 @@ PlasmoidItem {
         }
         Row {
             id: rightRow
+            visible: root.iconsShown
             anchors.right: parent.right
             height: parent.height
             spacing: Kirigami.Units.smallSpacing
