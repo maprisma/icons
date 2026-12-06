@@ -8,8 +8,8 @@ to another place. The order is kept.
   Control, LLM Monitor, Hue Lights, WLAN Monitor, Bluetooth Monitor, Home) plus Maprisma Launcher.
 - Left click, middle click and right click do what the tray icon does (right click: the app's
   own menu). A dot shows an app that asks for attention.
-- Hide the same icons in the system tray (System Tray settings → Entries → Always hidden), so
-  they are not shown twice.
+- Automatically hides adopted Maprisma tray icons in Plasma's System Tray (`hiddenItems`), so
+  newly installed apps are not shown twice (items explicitly set to "Always shown" are left alone).
 
 - The `hidden` list in the widget's config (`[General] hidden`, written by Maprisma Settings through
   plasmashell's scripting API) takes ids out of the panel: tray ids and the fixed entries

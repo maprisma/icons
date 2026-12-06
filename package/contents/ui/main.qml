@@ -36,22 +36,42 @@ PlasmoidItem {
     // The Maprisma bar-icon colours (as Maprisma Shell and COSMIC): every icon in the
     // panel's text colour, an app that is "on" (its tray icon is "<id>-active-symbolic")
     // in the scheme's accent. Maprisma Launcher is on while its window is open.
+    // focusColor maps to DecorationFocus (100% accent in Maprisma and Breeze schemes),
+    // unlike highlightColor (Selection BackgroundNormal, a muted dark mix).
+    readonly property color accentColor: Kirigami.Theme.focusColor
+    function isSymbolicIcon(name) { return /-symbolic$/.test(String(name)); }
     function isActiveIcon(name) { return /-active-symbolic$/.test(String(name)); }
+    function resolveIcon(key, iconName, attention) {
+        if (iconName) return iconName;
+        if (key === "maprisma-control") {
+            return (root.maprismaOpen || attention)
+                ? "io.github.ubruckhaus.CosmicMaprisma-active-symbolic"
+                : "io.github.ubruckhaus.CosmicMaprisma-off-symbolic";
+        }
+        return "application-x-executable";
+    }
     TaskManager.TasksModel {
         id: tasks
         filterByVirtualDesktop: false
         filterByScreen: false
         filterByActivity: false
         filterMinimized: false
-        onCountChanged: root.scanLauncher()
-        onDataChanged: root.scanLauncher()
+        onCountChanged: root.scanApps()
+        onDataChanged: root.scanApps()
     }
     property bool launcherOpen: false
-    function scanLauncher() {
-        let open = false;
-        for (let i = 0; i < tasks.count && !open; i++)
-            open = String(tasks.data(tasks.index(i, 0), TaskManager.AbstractTasksModel.AppId)).startsWith("com.maprisma.Launcher");
-        launcherOpen = open;
+    property bool maprismaOpen: false
+    onMaprismaOpenChanged: root.refresh()
+    function scanApps() {
+        let launcher = false;
+        let maprisma = false;
+        for (let i = 0; i < tasks.count && (!launcher || !maprisma); i++) {
+            const appId = String(tasks.data(tasks.index(i, 0), TaskManager.AbstractTasksModel.AppId));
+            if (appId.startsWith("com.maprisma.Launcher")) launcher = true;
+            if (appId.startsWith("com.maprisma.Maprisma") || appId === "maprisma") maprisma = true;
+        }
+        launcherOpen = launcher;
+        maprismaOpen = maprisma;
     }
 
     // Entries that are not tray icons: Maprisma Launcher (shown/hidden by its
@@ -139,11 +159,13 @@ PlasmoidItem {
                                   const tip = plain(p.ToolTip);
                                   const text = tip && typeof tip === "object" && tip.length >= 4  // a Qt list, no JS array
                                       ? [plain(tip[2]), plain(tip[3])].filter(t => t).join(" · ") : "";
+                                  const key = String(plain(p.Id) || title);
+                                  const attention = plain(p.Status) === "NeedsAttention";
                                   found.push({
-                                      key: String(plain(p.Id) || title), title: title,
-                                      icon: String(plain(p.IconName) || "application-x-executable"),
+                                      key: key, title: title,
+                                      icon: root.resolveIcon(key, String(plain(p.IconName) || ""), attention),
                                       tooltip: text, kind: "sni", command: "", service: service, path: path,
-                                      attention: plain(p.Status) === "NeedsAttention"
+                                      attention: attention
                                   });
                               }
                               finish();
@@ -161,10 +183,60 @@ PlasmoidItem {
         return { left: left, center: center, right: right };
     }
 
+    // Keep every Maprisma tray item hidden in Plasma's System Tray so newly
+    // installed apps do not appear twice. Runs once per newly discovered key
+    // (no-op in steady state) and respects explicit shownItems.
+    property var trayHiddenSynced: ({})
+    property bool traySyncBusy: false
+
+    function hideInSystemTray(found) {
+        if (!root.iconsShown || traySyncBusy) return;
+        const fresh = [];
+        for (const e of found) {
+            const k = String(e.key || "");
+            if (k && !trayHiddenSynced[k] && fresh.indexOf(k) < 0) fresh.push(k);
+        }
+        if (fresh.length === 0) return;
+        traySyncBusy = true;
+        const script =
+            "var want = " + JSON.stringify(fresh) + ";\n" +
+            "var ps = panels();\n" +
+            "for (var i = 0; i < ps.length; i++) {\n" +
+            "  var ws = ps[i].widgets('org.kde.plasma.systemtray');\n" +
+            "  for (var j = 0; j < ws.length; j++) {\n" +
+            "    ws[j].currentConfigGroup = ['General'];\n" +
+            "    var raw = ws[j].readConfig('hiddenItems', []);\n" +
+            "    var items = [];\n" +
+            "    if (typeof raw === 'string') items = raw === '' ? [] : raw.split(',');\n" +
+            "    else for (var k = 0; k < raw.length; k++) items.push(String(raw[k]));\n" +
+            "    var rawShown = ws[j].readConfig('shownItems', []);\n" +
+            "    var shown = [];\n" +
+            "    if (typeof rawShown === 'string') shown = rawShown === '' ? [] : rawShown.split(',');\n" +
+            "    else for (var k = 0; k < rawShown.length; k++) shown.push(String(rawShown[k]));\n" +
+            "    var changed = false;\n" +
+            "    for (var m = 0; m < want.length; m++) {\n" +
+            "      var id = want[m];\n" +
+            "      if (items.indexOf(id) < 0 && shown.indexOf(id) < 0) { items.push(id); changed = true; }\n" +
+            "    }\n" +
+            "    if (changed) ws[j].writeConfig('hiddenItems', items);\n" +
+            "  }\n" +
+            "}\n";
+        call("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript",
+             [new DBus.string(script)], "(s)",
+             () => {
+                 for (const k of fresh) trayHiddenSynced[k] = true;
+                 traySyncBusy = false;
+             },
+             () => {
+                 traySyncBusy = false;
+             });
+    }
+
     // Each entry into its zone and place (new ones at the end of the left zone,
     // the clock in the centre), changing the models only where they differ.
     // Hidden ids (the "hidden" list) are left out everywhere, fixed entries too.
     function update(found) {
+        hideInSystemTray(found);
         if (dragging) return;
         const hidden = Array.from(Plasmoid.configuration.hidden || []);
         const all = fixedEntries.concat(found).filter(e => hidden.indexOf(e.key) < 0);
@@ -460,7 +532,7 @@ PlasmoidItem {
                     width: 3; radius: 1; height: Math.round(parent.height * 0.85)
                     anchors.verticalCenter: parent.verticalCenter
                     x: -Math.round(Kirigami.Units.smallSpacing / 2) - 2
-                    color: Kirigami.Theme.highlightColor
+                    color: root.accentColor
                 }
 
                 Kirigami.Icon {
@@ -469,9 +541,12 @@ PlasmoidItem {
                     anchors.margins: Math.round(parent.height * 0.12)
                     source: cell.isClock || cell.isLauncher ? "" : cell.model.icon
                     active: mouse.containsMouse && !root.dragging
-                    // "On": the whole symbol in the accent, as Maprisma Shell draws it.
-                    isMask: root.isActiveIcon(cell.model.icon)
-                    color: Kirigami.Theme.highlightColor
+                    // Every symbolic icon in the panel's text colour; an "on" icon
+                    // (<id>-active-symbolic) in the scheme's accent, as Maprisma Shell draws it.
+                    isMask: root.isSymbolicIcon(cell.model.icon)
+                    color: root.isActiveIcon(cell.model.icon) ? root.accentColor
+                         : root.isSymbolicIcon(cell.model.icon) ? Kirigami.Theme.textColor
+                         : "transparent"
                 }
                 // Maprisma Launcher: the glyph Maprisma Shell shows, white, the accent while open.
                 PlasmaComponents.Label {
@@ -480,7 +555,7 @@ PlasmoidItem {
                     text: "\u{f08c7}"
                     font.family: "JetBrainsMono Nerd Font"
                     font.pixelSize: Math.round(cell.height * 0.6)
-                    color: root.launcherOpen ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+                    color: root.launcherOpen ? root.accentColor : Kirigami.Theme.textColor
                 }
                 // One line as COSMIC's panel clock: weekday, day and month in the locale's words,
                 // then the time (24 h), in the panel's text at nearly half its height.
@@ -549,14 +624,14 @@ PlasmoidItem {
                 radius: Kirigami.Units.smallSpacing
                 color: "transparent"
                 border.width: 1
-                border.color: root.targetZone === parent.zone ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+                border.color: root.targetZone === parent.zone ? root.accentColor : Kirigami.Theme.textColor
                 opacity: root.targetZone === parent.zone ? 1 : 0.35
             }
             Rectangle {
                 visible: root.dragging && parent.count > 0 && root.targetZone === parent.zone && root.targetIndex >= parent.count
                 width: 3; radius: 1; height: Math.round(parent.height * 0.85)
                 anchors.verticalCenter: parent.verticalCenter
-                color: Kirigami.Theme.highlightColor
+                color: root.accentColor
             }
         }
 
